@@ -492,6 +492,55 @@ describe('auto pagination', () => {
           }, [])
         );
       });
+
+      it('recovers on a retried `next()` after a page fetch rejects', async () => {
+        let pageFetchCount = 0;
+        const mockStripe = getMockStripe(
+          {},
+          (_1, _2, _3, _4, _5, _6, _7, callback) => {
+            pageFetchCount += 1;
+            if (pageFetchCount === 1) {
+              callback(null, Promise.reject(new Error('transient')));
+            } else {
+              callback(
+                null,
+                Promise.resolve({data: [{id: 'cus_2'}], has_more: false})
+              );
+            }
+          }
+        );
+        const resource = new StripeResource(mockStripe);
+        const paginator = makeAutoPaginationMethods(
+          resource,
+          {},
+          undefined,
+          'GET',
+          '/v1/items',
+          {methodType: 'list'},
+          Promise.resolve({data: [{id: 'cus_1'}], has_more: true})
+        );
+
+        expect(await paginator.next()).to.deep.equal({
+          value: {id: 'cus_1'},
+          done: false,
+        });
+
+        let rejected = false;
+        try {
+          await paginator.next();
+        } catch (e) {
+          rejected = true;
+        }
+        expect(rejected).to.equal(true);
+
+        // The rejected fetch must not permanently poison the iterator: a
+        // subsequent `next()` should retry and return the recovered page.
+        expect(await paginator.next()).to.deep.equal({
+          value: {id: 'cus_2'},
+          done: false,
+        });
+        expect(pageFetchCount).to.equal(2);
+      });
     });
 
     describe('autoPagingToArray', () => {

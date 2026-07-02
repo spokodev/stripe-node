@@ -90,10 +90,13 @@ class V1Iterator<T> implements AsyncIterator<T> {
 
       return {value, done: false};
     } else if (pageResult.has_more) {
-      // Reset counter, request next page, and recurse.
+      // Request the next page, and recurse. State is only mutated after the
+      // fetch resolves so that a rejected page fetch does not leave the
+      // iterator stuck replaying the failed promise on a retried `next()`.
+      const nextPagePromise = this.getNextPage(pageResult);
+      const nextPageResult = await nextPagePromise;
       this.index = 0;
-      this.pagePromise = this.getNextPage(pageResult);
-      const nextPageResult = await this.pagePromise;
+      this.pagePromise = nextPagePromise;
       return this.iterate(nextPageResult);
     }
     return {done: true, value: undefined};
@@ -119,9 +122,11 @@ class V1Iterator<T> implements AsyncIterator<T> {
     }
 
     const nextPromise = (async (): Promise<IteratorResult<T>> => {
-      const ret = await this._next();
-      this.promiseCache.currentPromise = null;
-      return ret;
+      try {
+        return await this._next();
+      } finally {
+        this.promiseCache.currentPromise = null;
+      }
     })();
 
     this.promiseCache.currentPromise = nextPromise;
